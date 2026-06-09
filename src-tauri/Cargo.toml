@@ -24,7 +24,7 @@ log = "0.4"
 tauri = { version = "2.11.2", features = [] }
 tauri-plugin-log = "2"
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync", "time"] }
-rumqttc = "0.25.1"
+rumqttc = { version = "0.25.1", features = ["websocket"] }
 http = "1.4.2"
 futures-util = "0.3.32"
 md5 = "0.8.0"

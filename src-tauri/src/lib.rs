@@ -1,10 +1,12 @@
 mod cache;
 mod commands;
 mod media;
+mod mqtt;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(mqtt::MqttState::default())
         .register_asynchronous_uri_scheme_protocol("media-cache", |ctx, request, responder| {
             media::handle_media_cache(ctx, request, responder);
         })
@@ -30,6 +32,8 @@ pub fn run() {
             commands::system_reboot,
             commands::load_settings,
             commands::download_media,
+            mqtt::mqtt_connect,
+            mqtt::mqtt_publish,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
