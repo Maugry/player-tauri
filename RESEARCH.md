@@ -119,6 +119,11 @@ shared across the OS.
   streamed body if large-file memory pressure shows.
 - **`wipe_database`** is a best-effort webview-dir wipe, less surgical than Electron's
   `session.clearStorageData`. Renderer-side `deleteDatabase` remains the primary recovery.
+- **Power commands need privilege on Linux.** `system_shutdown`/`system_reboot` shell out to
+  `shutdown`/`reboot`. On the Windows kiosk target `shutdown /s|/r` works directly; on Linux
+  dev the `sudo` form needs a NOPASSWD sudoers entry (or switch to `systemctl poweroff` via
+  logind/polkit) or the command silently no-ops. Wire this up before relying on remote
+  power-off in a demo.
 - **AppImage bundling** failed on this box (couldn't fetch `linuxdeploy` tooling); `.deb`/`.rpm`
   built fine. Irrelevant to the Windows kiosk target.
 
