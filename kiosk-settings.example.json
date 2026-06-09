@@ -1,0 +1,16 @@
+{
+  "kioskId": "kiosk-demo",
+  "kioskSlug": "kiosk-1-1",
+  "serverUrl": "http://cms.example.local:40000",
+  "mqttUrl": "ws://cms.example.local:49001",
+  "museumId": "museum",
+  "mode": "browse",
+  "display": {
+    "fullscreen": true,
+    "cursor": false
+  },
+  "debug": {
+    "showDevTools": false,
+    "logLevel": "info"
+  }
+}

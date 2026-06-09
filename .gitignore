@@ -1,0 +1,25 @@
+# Logs
+*.log
+pnpm-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.sw?
+
+# OS
+Thumbs.db
+
+# Live settings (contains contour creds)
+kiosk-settings.json
+
+# Rust / Tauri build output
+src-tauri/target
+src-tauri/gen
