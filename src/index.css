@@ -121,3 +121,10 @@
     @apply bg-background text-foreground;
   }
 }
+/* Kiosk: disable text selection, context-menu artifacts, and touch zoom */
+html, body, #root {
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+}

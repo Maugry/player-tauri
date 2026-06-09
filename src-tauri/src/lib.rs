@@ -17,6 +17,14 @@ pub fn run() {
                         .level(log::LevelFilter::Info)
                         .build(),
                 )?;
+                // Dev: drop the kiosk lockdown flags so `pnpm tauri dev` stays
+                // windowed and movable. Production keeps the tauri.conf.json flags.
+                use tauri::Manager;
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.set_fullscreen(false);
+                    let _ = w.set_always_on_top(false);
+                    let _ = w.set_decorations(true);
+                }
             }
             Ok(())
         })
