@@ -1,4 +1,5 @@
 mod cache;
+mod commands;
 mod media;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
