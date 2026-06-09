@@ -10,7 +10,7 @@ Commands are copy-paste ready. Linux is the dev platform; Windows is the kiosk t
 - Rust toolchain (`rustup`, stable). MSRV 1.77.2.
 - Node 20+ and pnpm 10.
 - Linux WebKitGTK deps: `webkit2gtk-4.1`, `libsoup-3.0`, `gst-libav` (for H.264).
-- VPN to the test contour (`192.168.87.102`). **Always confirm the VPN is up first** —
+- VPN to the test contour (`cms.example.local`). **Always confirm the VPN is up first** —
   the contour is unreachable without it.
 
 ```bash
@@ -28,9 +28,9 @@ then the OS app-data dir. For `pnpm tauri dev` the dev binary lives at
 cat > src-tauri/target/debug/kiosk-settings.json <<'JSON'
 {
   "kioskId": "kiosk-tauri-test",
-  "kioskSlug": "eksponat-1",
-  "serverUrl": "http://192.168.87.102:40000",
-  "mqttUrl": "ws://192.168.87.102:49001",
+  "kioskSlug": "kiosk-1-1",
+  "serverUrl": "http://cms.example.local:40000",
+  "mqttUrl": "ws://cms.example.local:49001",
   "mqttUsername": "kiosk",
   "mqttPassword": "<broker-password>",
   "museumId": "museum",
@@ -41,13 +41,14 @@ cat > src-tauri/target/debug/kiosk-settings.json <<'JSON'
 JSON
 ```
 
-This file is git-ignored (it carries the broker credential). The browse test kiosk is
-`eksponat-1` (package 84); the loop test kiosk is `put-brillianta` (package 52).
+This file is git-ignored (it carries the broker credential). Use your contour's browse
+kiosk slug here (`kiosk-1-1` is a placeholder); a loop-mode kiosk uses `"mode": "loop"`.
+Real host, slugs, and credentials live in the private `kiosk-settings.json`, not in this repo.
 
 ## Connectivity preflight (VPN check)
 
 ```bash
-curl -sS -m6 "http://192.168.87.102:40000/api/kiosks?limit=1" -o /dev/null -w "CMS HTTP %{http_code}\n"
+curl -sS -m6 "http://cms.example.local:40000/api/kiosks?limit=1" -o /dev/null -w "CMS HTTP %{http_code}\n"
 ```
 
 Expected: `CMS HTTP 200`. If it hangs or refuses, the VPN is down — fix that before continuing.
@@ -67,7 +68,7 @@ Linux dev boxes; it is not needed on the Windows kiosk target.
 |---|------|----------|
 | 1 | App launches | A window opens (windowed in dev; fullscreen/frameless in a release build). The LoadingScreen shows, then content. |
 | 2 | Settings load | DevTools console shows storage init using the Rust `get_media_path`; no `localhost:3001` fallback errors (those mean settings weren't found). |
-| 3 | Content sync | The CMS is queried for `eksponat-1`; media downloads into the cache (watch the console / `download-progress`). |
+| 3 | Content sync | The CMS is queried for `kiosk-1-1`; media downloads into the cache (watch the console / `download-progress`). |
 | 4 | Browse renders | The browse menu shows the package's items. |
 | 5 | Open a video | A menu item with video plays from the local cache via `media-cache://local/<file>`. |
 | 6 | Seek the video | Drag the scrubber. Playback jumps — in DevTools → Network, the `media-cache://` request returns **206 Partial Content** with a `Content-Range` header. |
@@ -78,8 +79,8 @@ Linux dev boxes; it is not needed on the Windows kiosk target.
 Observe the kiosk's own publishes from a second terminal (native broker listener on 41883):
 
 ```bash
-mosquitto_sub -h 192.168.87.102 -p 41883 -u kiosk -P '<broker-password>' \
-  -t 'umka/kiosks/eksponat-1/#' -v
+mosquitto_sub -h cms.example.local -p 41883 -u kiosk -P '<broker-password>' \
+  -t 'umka/kiosks/kiosk-1-1/#' -v
 ```
 
 Expected: a `.../heartbeat` line every ~10s carrying `{"kioskId":"kiosk-tauri-test","version":"0.1.0","uptime":N}`,
@@ -89,12 +90,12 @@ Now send a command to the kiosk and confirm it reacts:
 
 ```bash
 # volume to 30
-mosquitto_pub -h 192.168.87.102 -p 41883 -u kiosk -P '<broker-password>' \
-  -t 'umka/kiosks/eksponat-1/commands/volume' -m '30'
+mosquitto_pub -h cms.example.local -p 41883 -u kiosk -P '<broker-password>' \
+  -t 'umka/kiosks/kiosk-1-1/commands/volume' -m '30'
 
 # play a specific media item
-mosquitto_pub -h 192.168.87.102 -p 41883 -u kiosk -P '<broker-password>' \
-  -t 'umka/kiosks/eksponat-1/commands/playback' -m '{"action":"play","mediaId":"<id>"}'
+mosquitto_pub -h cms.example.local -p 41883 -u kiosk -P '<broker-password>' \
+  -t 'umka/kiosks/kiosk-1-1/commands/playback' -m '{"action":"play","mediaId":"<id>"}'
 ```
 
 Expected: the kiosk applies the volume / starts playback. The CMS kiosk view shows the

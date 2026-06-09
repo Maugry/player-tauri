@@ -168,8 +168,8 @@ mod tests {
 
     #[test]
     fn parses_ws_url() {
-        let p = url_parse("ws://192.168.87.102:49001").unwrap();
-        assert_eq!(p.host, "192.168.87.102");
+        let p = url_parse("ws://cms.example.local:49001").unwrap();
+        assert_eq!(p.host, "cms.example.local");
         assert_eq!(p.port, 49001);
         assert!(p.ws && !p.secure);
     }

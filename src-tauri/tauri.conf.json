@@ -31,7 +31,7 @@
         "style-src": ["'self'", "'unsafe-inline'"],
         "img-src": ["'self'", "data:", "blob:", "media-cache:", "http://media-cache.localhost", "asset:", "http://asset.localhost"],
         "media-src": ["'self'", "blob:", "media-cache:", "http://media-cache.localhost", "asset:", "http://asset.localhost"],
-        "connect-src": ["'self'", "ipc:", "http://ipc.localhost", "ws://localhost:9001", "ws://localhost:49001", "http://localhost:40000", "http://localhost:3001", "http://192.168.87.102:40000", "ws://192.168.87.102:49001"]
+        "connect-src": ["'self'", "ipc:", "http://ipc.localhost", "http:", "https:", "ws:", "wss:"]
       }
     }
   },

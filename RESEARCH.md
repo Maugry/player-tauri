@@ -159,6 +159,6 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 pnpm tauri dev
 ## Sources
 
 Build artifacts: `src-tauri/target/release/{app,bundle/deb,bundle/rpm}`. Live MQTT evidence:
-heartbeats observed on `umka/kiosks/eksponat-1/heartbeat` (broker `192.168.87.102:41883`).
+heartbeats observed on `umka/kiosks/<kiosk-slug>/heartbeat` against the internal test contour.
 Tauri docs: v2.tauri.app. rumqttc: docs.rs/rumqttc. Pre-build research:
 `docs/research/2026-06-08-tauri-feasibility.md`. Design: `docs/superpowers/specs/2026-06-08-tauri-kiosk-spike-design.md`.
