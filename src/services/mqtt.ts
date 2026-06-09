@@ -1,14 +1,20 @@
 /**
  * MQTT Service
- * Handles communication with MQTT broker for commands and status updates
+ * Handles communication with the MQTT broker for commands and status updates.
  *
  * Topic structure (aligned with Kiosk-Architecture.md):
  * - Commands: umka/kiosks/{slug}/commands/{type}
  * - Status: umka/kiosks/{slug}/status
  * - Heartbeat: umka/kiosks/{slug}/heartbeat
+ *
+ * Transport: under Tauri the socket lives in Rust (rumqttc). This service keeps
+ * its public API and the pure parseCommand/buildHeartbeat helpers; connect/
+ * publish delegate to the `mqtt_connect`/`mqtt_publish` commands and inbound
+ * traffic arrives via the `mqtt://message` / `mqtt://state` events.
  */
 
-import mqtt, { MqttClient, IClientOptions } from 'mqtt'
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { APP_VERSION } from '@/version'
 import type { KioskCommand, KioskStatus, KioskHeartbeat, KioskSettings } from '@/types'
 
@@ -98,180 +104,111 @@ export function parseCommand(leaf: string, raw: string): KioskCommand | null {
 }
 
 class MqttService {
-  private client: MqttClient | null = null
   private settings: KioskSettings | null = null
   private commandHandlers: Set<CommandHandler> = new Set()
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null
   private startTime = Date.now()
-  private reconnectAttempts = 0
+  private connected = false
+  private unlistenMsg: UnlistenFn | null = null
+  private unlistenState: UnlistenFn | null = null
 
-  /**
-   * Get the base topic for this kiosk
-   */
   private getBaseTopic(): string {
     return `umka/kiosks/${this.settings?.kioskSlug}`
   }
 
   /**
-   * Initialize and connect to MQTT broker
+   * Connect to the broker via the Rust transport. Rust owns the socket, sets the
+   * LWT, and subscribes; inbound traffic comes back over Tauri events.
    */
   async connect(settings: KioskSettings): Promise<void> {
     this.settings = settings
+    const base = `umka/kiosks/${settings.kioskSlug}`
 
-    const options: IClientOptions = {
-      clientId: `kiosk-${settings.kioskSlug}-${Date.now()}`,
-      reconnectPeriod: 5000,
-      connectTimeout: 3000,
-      clean: true,
-      username: settings.mqttUsername || undefined,
-      password: settings.mqttPassword || undefined,
-      // Supervisor-emulation LWT: on ungraceful disconnect the broker publishes
-      // an `offline` status to the retained system/heartbeat topic (STANDARD
-      // §Supervisor topics). A real Sentinel would own this.
-      will: {
-        topic: `umka/kiosks/${settings.kioskSlug}/system/heartbeat`,
-        payload: JSON.stringify({
-          kioskId: settings.kioskId, status: 'offline', connectedAt: new Date().toISOString(),
-        }),
-        qos: 1, retain: true,
+    this.unlistenState = await listen<{ connected: boolean }>('mqtt://state', (e) => {
+      this.connected = e.payload.connected
+    })
+    this.unlistenMsg = await listen<{ topic: string; payload: string }>('mqtt://message', (e) => {
+      this.handleMessage(e.payload.topic, e.payload.payload)
+    })
+
+    console.log(`[MQTT] Connecting to ${settings.mqttUrl} via Rust transport...`)
+    await invoke('mqtt_connect', {
+      cfg: {
+        url: settings.mqttUrl,
+        clientId: `kiosk-${settings.kioskSlug}-${Date.now()}`,
+        username: settings.mqttUsername || null,
+        password: settings.mqttPassword || null,
+        subscribe: [
+          `${base}/commands/power`, `${base}/commands/app`, `${base}/commands/playback`,
+          `${base}/commands/volume`, `${base}/commands/locale`, `${base}/commands/loop`,
+        ],
+        // Supervisor-emulation LWT: on ungraceful disconnect the broker publishes
+        // an `offline` status to the retained system/heartbeat topic (STANDARD
+        // §Supervisor topics). A real Sentinel would own this.
+        will: {
+          topic: `${base}/system/heartbeat`,
+          payload: JSON.stringify({
+            kioskId: settings.kioskId, status: 'offline', connectedAt: new Date().toISOString(),
+          }),
+          qos: 1, retain: true,
+        },
       },
+    })
+    this.connected = true
+    this.startHeartbeat()
+  }
+
+  private async publish(topic: string, payload: string, qos: number, retain: boolean): Promise<void> {
+    try {
+      await invoke('mqtt_publish', { topic, payload, qos, retain })
+    } catch {
+      /* offline; rumqttc buffers/reconnects */
     }
-
-    return new Promise((resolve, reject) => {
-      console.log(`[MQTT] Connecting to ${settings.mqttUrl}...`)
-
-      this.client = mqtt.connect(settings.mqttUrl, options)
-
-      this.client.on('connect', () => {
-        console.log('[MQTT] Connected')
-        this.reconnectAttempts = 0
-        this.subscribeToCommands()
-        this.startHeartbeat()
-        resolve()
-      })
-
-      this.client.on('error', (err) => {
-        console.error('[MQTT] Error:', err.message)
-        if (this.reconnectAttempts === 0) {
-          reject(err)
-        }
-      })
-
-      this.client.on('reconnect', () => {
-        this.reconnectAttempts++
-        console.log(`[MQTT] Reconnecting... (attempt ${this.reconnectAttempts})`)
-      })
-
-      this.client.on('offline', () => {
-        console.warn('[MQTT] Offline')
-      })
-
-      this.client.on('message', this.handleMessage.bind(this))
-
-      // Timeout for initial connection
-      setTimeout(() => {
-        if (!this.client?.connected) {
-          reject(new Error('MQTT connection timeout'))
-        }
-      }, 5000)
-    })
   }
 
-  /**
-   * Subscribe to command topics
-   */
-  private subscribeToCommands(): void {
-    if (!this.client || !this.settings) return
-
-    const baseTopic = this.getBaseTopic()
-
-    // Subscribe to all command subtopics
-    const commandTopics = [
-      `${baseTopic}/commands/power`,
-      `${baseTopic}/commands/app`,
-      `${baseTopic}/commands/playback`,
-      `${baseTopic}/commands/volume`,
-      `${baseTopic}/commands/locale`,
-      `${baseTopic}/commands/loop`,
-    ]
-
-    commandTopics.forEach(topic => {
-      this.client?.subscribe(topic, { qos: 1 }, (err) => {
-        if (err) {
-          console.error(`[MQTT] Subscribe error for ${topic}:`, err)
-        } else {
-          console.log(`[MQTT] Subscribed to ${topic}`)
-        }
-      })
-    })
-  }
-
-  /**
-   * Handle incoming MQTT messages
-   */
-  private handleMessage(topic: string, payload: Buffer): void {
+  private handleMessage(topic: string, raw: string): void {
     const parts = topic.split('/')
     // umka/kiosks/{slug}/commands/{leaf}
     if (parts.length < 5 || parts[3] !== 'commands') return
-    const leaf = parts[4]
-    const raw = payload.toString()
-    const command = parseCommand(leaf, raw)
+    const command = parseCommand(parts[4], raw)
     if (!command) {
-      console.warn(`[MQTT] Ignored payload on ${leaf}:`, raw)
+      console.warn(`[MQTT] Ignored payload on ${parts[4]}:`, raw)
       return
     }
-    this.commandHandlers.forEach(handler => {
+    this.commandHandlers.forEach((handler) => {
       try { handler(command) } catch (err) { console.error('[MQTT] Command handler error:', err) }
     })
   }
 
-  /**
-   * Register a command handler
-   */
   onCommand(handler: CommandHandler): () => void {
     this.commandHandlers.add(handler)
     return () => this.commandHandlers.delete(handler)
   }
 
-  /**
-   * Publish kiosk status
-   */
   publishStatus(status: Omit<KioskStatus, 'kioskId' | 'timestamp'>): boolean {
-    if (!this.client?.connected || !this.settings) return false
-    const topic = `${this.getBaseTopic()}/status`
+    if (!this.settings) return false
     const full: KioskStatus = {
       ...status,
       kioskId: this.settings.kioskId,
       timestamp: new Date().toISOString(),
     }
-    this.client.publish(topic, JSON.stringify(full), { qos: 0, retain: true })
+    void this.publish(`${this.getBaseTopic()}/status`, JSON.stringify(full), 0, true)
     return true
   }
 
-  /**
-   * Start heartbeat publishing
-   */
   private startHeartbeat(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval)
-    }
-
-    // Publish immediately
+    if (this.heartbeatInterval) clearInterval(this.heartbeatInterval)
     this.publishHeartbeat()
-
-    // Then every 10 seconds (as per architecture doc)
-    this.heartbeatInterval = setInterval(() => {
-      this.publishHeartbeat()
-    }, 10000)
+    this.heartbeatInterval = setInterval(() => this.publishHeartbeat(), 10000)
   }
 
-  /**
-   * Publish heartbeat
-   */
   private publishHeartbeat(): void {
-    if (!this.client?.connected || !this.settings) return
-    const topic = `${this.getBaseTopic()}/heartbeat`
-    this.client.publish(topic, JSON.stringify(buildHeartbeat(this.settings.kioskId, this.startTime)), { qos: 0 })
+    if (!this.settings) return
+    void this.publish(
+      `${this.getBaseTopic()}/heartbeat`,
+      JSON.stringify(buildHeartbeat(this.settings.kioskId, this.startTime)),
+      0, false,
+    )
   }
 
   /**
@@ -279,8 +216,7 @@ class MqttService {
    * system/heartbeat topic. Reflects current liveness while alive.
    */
   publishSystemHeartbeat(payload: object): void {
-    if (!this.client?.connected || !this.settings) return
-    this.client.publish(`${this.getBaseTopic()}/system/heartbeat`, JSON.stringify(payload), { qos: 0, retain: true })
+    void this.publish(`${this.getBaseTopic()}/system/heartbeat`, JSON.stringify(payload), 0, true)
   }
 
   /**
@@ -288,32 +224,24 @@ class MqttService {
    * system/heartbeat topic on clean shutdown.
    */
   publishGracefulOffline(payload: object): void {
-    if (!this.client?.connected || !this.settings) return
-    this.client.publish(`${this.getBaseTopic()}/system/heartbeat`, JSON.stringify(payload), { qos: 1, retain: true })
+    void this.publish(`${this.getBaseTopic()}/system/heartbeat`, JSON.stringify(payload), 1, true)
   }
 
-  /**
-   * Disconnect from broker
-   */
   disconnect(): void {
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval)
       this.heartbeatInterval = null
     }
-
-    if (this.client) {
-      this.client.end(true)
-      this.client = null
-    }
-
+    this.unlistenMsg?.()
+    this.unlistenState?.()
+    this.unlistenMsg = null
+    this.unlistenState = null
     this.commandHandlers.clear()
+    this.connected = false
   }
 
-  /**
-   * Check if connected
-   */
   get isConnected(): boolean {
-    return this.client?.connected ?? false
+    return this.connected
   }
 }
 
